@@ -1,11 +1,14 @@
 import os
 import argparse
+import sys
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+
 from prompts import system_prompt
 from call_function import available_functions, call_function
+from config import MAX_ITERS
 
 
 def main():
@@ -26,7 +29,9 @@ def main():
     if args.verbose:
         print(f"User prompt: {args.user_prompt}\n")
 
-    def generate_content(client, messages, verbose):
+    def generate_content(
+        client: genai.Client, messages: list[types.Content], verbose: bool
+    ) -> str | None:
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=messages,
@@ -42,29 +47,43 @@ def main():
             print(f"Prompt tokens: {response.usage_metadata.prompt_token_count}")
             print(f"Response tokens: {response.usage_metadata.candidates_token_count}")
 
-        function_results = []
+        if response.candidates:
+            for candidate in response.candidates:
+                if candidate.content:
+                    messages.append(candidate.content)
 
-        if response.function_calls:
-            for function_call in response.function_calls:
-                function_call_result = call_function(function_call, verbose)
-                if function_call_result.parts is None:
-                    raise Exception
-                if function_call_result.parts[0].function_response is None:
-                    raise Exception
-                if function_call_result.parts[0].function_response.response is None:
-                    raise Exception
+        if not response.function_calls:
+            return response.text
 
-                function_results.append(function_call_result.parts[0])
+        function_responses = []
+        for function_call in response.function_calls:
+            function_call_result = call_function(function_call, verbose)
+            if (
+                not function_call_result.parts
+                or not function_call_result.parts[0].function_response
+                or not function_call_result.parts[0].function_response.response
+            ):
+                raise RuntimeError(f"Empty function response for {function_call.name}")
 
-                if verbose:
-                    print(
-                        f"-> {function_call_result.parts[0].function_response.response}"
-                    )
-        else:
-            print("Response:")
-            print(response.text)
+            if verbose:
+                print(f"-> {function_call_result.parts[0].function_response.response}")
 
-    generate_content(client, messages, args.verbose)
+            function_responses.append(function_call_result.parts[0])
+
+        messages.append(types.Content(role="user", parts=function_responses))
+
+    for _ in range(MAX_ITERS):
+        try:
+            final_response = generate_content(client, messages, args.verbose)
+            if final_response:
+                print("final_response:")
+                print(final_response)
+                return
+        except Exception as e:
+            print(f"Error in generate_content: {e}")
+
+    print(f"Maximum iterations ({MAX_ITERS}) reached")
+    sys.exit(1)
 
 
 if __name__ == "__main__":

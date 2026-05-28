@@ -1,3 +1,4 @@
+from config import WORKING_DIR
 from google.genai import types
 from functions.get_files_info import *
 from functions.get_file_content import *
@@ -36,7 +37,7 @@ def call_function(
         )
 
     args = dict(function_call.args) if function_call.args else {}
-    args["working_directory"] = "./calculator"
+    args["working_directory"] = WORKING_DIR
 
     function_result = function_map[function_name](**args)
 
